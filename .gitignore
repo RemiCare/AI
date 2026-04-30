@@ -1,0 +1,12 @@
+# 학습된 모델 (AI 건강예측용, 용량 큼)
+*.pkl
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# 가상환경
+venv/
+.venv/

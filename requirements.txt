@@ -1,0 +1,11 @@
+# 카메라 낙상 감지
+ultralytics>=8.0.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+requests>=2.31.0
+
+# 건강데이터 예측 서버 (main.py)
+flask>=3.0.0
+pandas>=2.0.0
+joblib>=1.3.0
+openai>=1.0.0
