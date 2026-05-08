@@ -1,12 +1,34 @@
 import cv2
 import requests
 import threading
+import time
+import numpy as np
+from PIL import ImageFont, ImageDraw, Image
 from flask import Flask, Response
+
+# 맥OS 한글 폰트
+_FONT_PATH = "/System/Library/Fonts/AppleGothic.ttf"
+def _get_font(size):
+    try:
+        return ImageFont.truetype(_FONT_PATH, size)
+    except:
+        return ImageFont.load_default()
+
+def put_text_kr(frame, text, pos, font_size=20, color=(255, 255, 255)):
+    img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    draw = ImageDraw.Draw(img)
+    draw.text(pos, text, font=_get_font(font_size), fill=(color[2], color[1], color[0]))
+    return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 from detector import PersonDetector
 from zone_monitor import ZoneManager, FallState, BathroomState
 import camera_config as config
 
 app = Flask(__name__)
+
+@app.after_request
+def add_cors(response):
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    return response
 
 # 최신 프레임 공유 (카메라 스레드 ↔ Flask 스레드)
 latest_frame = None
@@ -47,27 +69,39 @@ def on_bathroom_alert(elapsed):
 # ─── MJPEG 스트리밍 엔드포인트 ────────────────────────────────
 
 def generate_frames():
-    """프론트에서 <img src="/video/feed"> 로 수신"""
     global latest_frame
     while True:
         with frame_lock:
-            if latest_frame is None:
-                continue
-            _, buffer = cv2.imencode('.jpg', latest_frame)
-            frame_bytes = buffer.tobytes()
-
+            frame = latest_frame
+        if frame is None:
+            time.sleep(0.05)
+            continue
+        _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        frame_bytes = buffer.tobytes()
         yield (
             b'--frame\r\n'
             b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n'
         )
+        time.sleep(0.033)
 
 
 @app.route('/video/feed')
 def video_feed():
     return Response(
         generate_frames(),
-        mimetype='multipart/x-mixed-replace; boundary=frame'
+        mimetype='multipart/x-mixed-replace; boundary=frame',
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.route('/snapshot')
+def snapshot():
+    with frame_lock:
+        frame = latest_frame
+    if frame is None:
+        return Response(status=503)
+    _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return Response(buffer.tobytes(), mimetype='image/jpeg')
 
 
 # ─── 화면 오버레이 ─────────────────────────────────────────────
@@ -83,8 +117,7 @@ def draw_overlay(frame, b_zone, c_zone, detections, manager):
     b_color = (0, 0, 220) if fall_state == FallState.FALL_DETECTED else (0, 200, 0)
     bx, by, bw, bh = b_zone
     cv2.rectangle(frame, (bx, by), (bx + bw, by + bh), b_color, 2)
-    cv2.putText(frame, "B (거실)", (bx, by - 8),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, b_color, 2)
+    frame = put_text_kr(frame, "B (거실)", (bx, max(0, by - 26)), 20, b_color)
 
     # C구역 (화장실 문)
     c_colors = {
@@ -97,8 +130,7 @@ def draw_overlay(frame, b_zone, c_zone, detections, manager):
     c_color = c_colors[bath_state]
     cx, cy, cw, ch = c_zone
     cv2.rectangle(frame, (cx, cy), (cx + cw, cy + ch), c_color, 2)
-    cv2.putText(frame, "C (화장실문)", (cx, cy - 8),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, c_color, 2)
+    frame = put_text_kr(frame, "C (화장실문)", (cx, max(0, cy - 26)), 20, c_color)
 
     # 사람 박스 + 키포인트
     for det in detections:
@@ -111,10 +143,8 @@ def draw_overlay(frame, b_zone, c_zone, detections, manager):
                     cv2.circle(frame, (int(kx), int(ky)), 3, (0, 255, 255), -1)
 
     # 상태 텍스트 (좌측 상단)
-    cv2.putText(frame, f"구역: {current_zone}", (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
-    cv2.putText(frame, f"노인 ID: {config.ELDERLY_ID}", (10, 58),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
+    frame = put_text_kr(frame, f"구역: {current_zone}", (10, 8), 22)
+    frame = put_text_kr(frame, f"노인 ID: {config.ELDERLY_ID}", (10, 36), 18, (200, 200, 200))
 
     bath_labels = {
         BathroomState.OUTSIDE:     "화장실: 외부",
@@ -123,28 +153,22 @@ def draw_overlay(frame, b_zone, c_zone, detections, manager):
         BathroomState.IN_BATHROOM: f"화장실: 내부 ({int(elapsed)}초)",
         BathroomState.ALERT:       f"화장실: 위험! ({int(elapsed)}초)",
     }
-    cv2.putText(frame, bath_labels[bath_state], (10, 85),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, c_color, 2)
+    frame = put_text_kr(frame, bath_labels[bath_state], (10, 64), 22, c_color)
 
     # 낙상 감지 오버레이
     if fall_state == FallState.FALL_DETECTED:
         overlay = frame.copy()
         cv2.rectangle(overlay, (0, h // 2 - 70), (w, h // 2 + 70), (0, 0, 180), -1)
         cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
-        cv2.putText(frame, "낙상 감지!", (w // 2 - 120, h // 2 - 15),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1.3, (255, 255, 255), 3)
-        cv2.putText(frame, "거실에서 낙상이 감지되었습니다",
-                    (w // 2 - 190, h // 2 + 35),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+        frame = put_text_kr(frame, "낙상 감지!", (w // 2 - 80, h // 2 - 40), 36)
+        frame = put_text_kr(frame, "거실에서 낙상이 감지되었습니다", (w // 2 - 180, h // 2 + 10), 24)
 
     # 화장실 장시간 미복귀 오버레이
     if bath_state == BathroomState.ALERT:
         overlay = frame.copy()
         cv2.rectangle(overlay, (0, 0), (w, 90), (0, 0, 180), -1)
         cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
-        cv2.putText(frame, f"화장실 미복귀 — {int(elapsed)}초 경과",
-                    (w // 2 - 230, 55),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+        frame = put_text_kr(frame, f"화장실 미복귀 — {int(elapsed)}초 경과", (w // 2 - 200, 20), 28)
 
     return frame
 
@@ -226,12 +250,15 @@ def main():
     print(f"B구역(거실):    x={b_zone[0]}, y={b_zone[1]}, w={b_zone[2]}, h={b_zone[3]}")
     print(f"C구역(화장실문): x={c_zone[0]}, y={c_zone[1]}, w={c_zone[2]}, h={c_zone[3]}\n")
 
-    # 카메라 루프를 별도 스레드로 실행
-    cam_thread = threading.Thread(target=camera_loop, args=(b_zone, c_zone), daemon=True)
-    cam_thread.start()
+    # Flask를 별도 스레드로 실행
+    flask_thread = threading.Thread(
+        target=lambda: app.run(host='0.0.0.0', port=config.STREAM_PORT, threaded=True),
+        daemon=True
+    )
+    flask_thread.start()
 
-    # Flask 스트리밍 서버 실행
-    app.run(host='0.0.0.0', port=config.STREAM_PORT, threaded=True)
+    # 카메라 루프를 메인 스레드에서 실행 (imshow는 메인 스레드 필수)
+    camera_loop(b_zone, c_zone)
 
 
 if __name__ == "__main__":
