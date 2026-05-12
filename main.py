@@ -10,8 +10,9 @@ from datetime import datetime
 app = Flask(__name__)
 
 # --- [1. Gemini 설정] ---
-# 아까 발급받은 Gemini API 키를 여기에 입력해줘
-GOOGLE_API_KEY = "gemini_key"
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+if not GOOGLE_API_KEY:
+    raise RuntimeError("GOOGLE_API_KEY 환경 변수를 설정하세요.")
 genai.configure(api_key=GOOGLE_API_KEY)
 # 가성비 좋고 빠른 1.5 Flash 모델 사용
 gemini_model = genai.GenerativeModel('gemini-1.5-flash')
