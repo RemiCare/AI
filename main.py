@@ -1,14 +1,21 @@
 from flask import Flask, request, jsonify
 import pandas as pd
 import joblib
-import openai
+import google.generativeai as genai  # Gemini 라이브러리
 import os
 import re
 import requests
 from datetime import datetime
 
 app = Flask(__name__)
-openai.api_key = os.getenv("OPENAI_API_KEY")
+
+# --- [1. Gemini 설정] ---
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+if not GOOGLE_API_KEY:
+    raise RuntimeError("GOOGLE_API_KEY 환경 변수를 설정하세요.")
+genai.configure(api_key=GOOGLE_API_KEY)
+# 가성비 좋고 빠른 1.5 Flash 모델 사용
+gemini_model = genai.GenerativeModel('gemini-1.5-flash')
 
 thresholds = {
     "Heartrate": (60, 100),
@@ -18,7 +25,9 @@ thresholds = {
     "Caloricexpenditure": (100, None)
 }
 
-model = joblib.load("/app/model/xgboost_emergency_model.pkl")
+# --- [2. 모델 경로 수정] ---
+# /app/model/ 대신 현재 폴더(./)에서 파일을 찾도록 수정함
+model = joblib.load("./xgboost_emergency_model.pkl")
 
 def detect_abnormal_features(data, thresholds, timestamp_str):
     abnormal = {}
@@ -40,6 +49,8 @@ def detect_abnormal_features(data, thresholds, timestamp_str):
     return abnormal
 
 def clean_output(text):
+    # Gemini 응답에서 마크다운 기호 제거 및 가독성 정리
+    text = re.sub(r"[\*#]", "", text) 
     text = re.sub(r"사회복지사.+?다[.]", "", text)
     text = re.sub(r"(\d+)\.\s*", r"\n\1. ", text)
     text = re.sub(r"\.+", ".", text)
@@ -87,6 +98,7 @@ def predict():
             important_features = sorted(zip(feature_names, importances), key=lambda x: x[1], reverse=True)
             important_feature_text = ", ".join([feat for feat, _ in important_features[:2]])
             feature_text = "\n".join([f"{key}: {input_data[key]}" for key in feature_names])
+            
             system_prompt = (
                 "당신은 독거노인의 건강을 모니터링하는 시스템입니다. "
                 "아래 생체 정보를 기반으로 사회복지사가 이해할 수 있도록 건강 상태를 간단히 설명하고, 필요한 생활 조치를 안내해주세요."
@@ -96,16 +108,12 @@ def predict():
                 f"이상 감지 항목:\n{abnormal_text}\n\n"
                 f"특히 '{important_feature_text}' 항목이 중요합니다."
             )
-            response = openai.chat.completions.create(
-                model="gpt-3.5-turbo",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.7,
-                max_tokens=800
-            )
-            explanation_text = clean_output(response.choices[0].message.content)
+            
+            # --- [3. Gemini 호출 부분] ---
+            full_prompt = f"{system_prompt}\n\n{user_prompt}"
+            response = gemini_model.generate_content(full_prompt)
+            explanation_text = clean_output(response.text)
+            
         else:
             explanation_text = "환자 상태는 정상입니다. 별도의 조치가 필요 없습니다."
 
@@ -115,6 +123,7 @@ def predict():
             "explanation": explanation_text
         }
 
+        # 백엔드 전송 부분
         try:
             backend_url = "https://server.lifewatch.store/api/alert/emergency"
             headers = {"Content-Type": "application/json"}
@@ -132,4 +141,5 @@ def predict():
         return jsonify({"error": str(e)}), 500
 
 if __name__ == "__main__":
+    # 포트는 기존 8000번 유지
     app.run(host="0.0.0.0", port=8000, debug=True)
