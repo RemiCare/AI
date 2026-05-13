@@ -28,6 +28,8 @@ app = Flask(__name__)
 @app.after_request
 def add_cors(response):
     response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
     return response
 
 # 최신 프레임 공유 (카메라 스레드 ↔ Flask 스레드)
@@ -102,6 +104,31 @@ def snapshot():
         return Response(status=503)
     _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return Response(buffer.tobytes(), mimetype='image/jpeg')
+    
+@app.route('/update_config', methods=['POST'])
+def update_config_endpoint():
+    """앱에서 설정 변경 시 즉시 호출하는 엔드포인트"""
+    global current_zones
+    from flask import request
+    
+    data_json = request.get_json()
+    new_id = data_json.get("elderlyId")
+    
+    if new_id:
+        config.ELDERLY_ID = int(new_id)
+        print(f"[UPDATE] 관리 대상을 어르신 ID {config.ELDERLY_ID}번으로 변경합니다.")
+    
+    # main에서 저장한 프레임 크기 사용 (없으면 기본값)
+    h, w = (latest_frame.shape[:2]) if latest_frame is not None else (480, 640)
+    
+    b_new, c_new = get_zones_from_backend(config.ELDERLY_ID, w, h)
+    if b_new is not None:
+        current_zones['b'] = b_new
+        current_zones['c'] = c_new
+        current_zones['updated'] = True
+        print(f"[UPDATE] 어르신 {config.ELDERLY_ID}번의 설정을 즉시 갱신했습니다.")
+        return {"status": "success", "elderlyId": config.ELDERLY_ID}, 200
+    return {"status": "fail"}, 500
 
 
 # ─── 화면 오버레이 ─────────────────────────────────────────────
@@ -236,7 +263,7 @@ def sync_config_periodically(elderly_id, frame_w, frame_h):
                     current_zones['b'] = b_new
                     current_zones['c'] = c_new
                     current_zones['updated'] = True
-                    print("[SYNC] 새로운 구역 설정이 감지되어 반영합니다.")
+                    print("[SYNC] 정기 동기화로 구역 설정을 갱신했습니다.")
         except Exception as e:
             print(f"[SYNC] 동기화 중 오류 발생: {e}")
 
