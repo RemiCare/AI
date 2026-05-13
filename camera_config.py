@@ -17,8 +17,10 @@ FALL_CONFIRM_FRAMES = 3
 FALL_RESET_FRAMES = 20
 
 # 백엔드
-BACKEND_BASE_URL = os.getenv("BACKEND_URL", "https://server.lifewatch.store")
+BACKEND_BASE_URL = os.getenv("BACKEND_URL", "http://localhost:8080")
 ALERT_URL = f"{BACKEND_BASE_URL}/api/alert/emergency"
+ZONE_URL = f"{BACKEND_BASE_URL}/api/camera/zone"
+
 
 # 노인 ID — 카메라 설치 시 환경변수로 반드시 설정
 # 예: ELDERLY_ID=3 python camera_main.py
