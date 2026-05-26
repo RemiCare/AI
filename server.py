@@ -292,6 +292,52 @@ def update_config_endpoint():
         return jsonify({"status": "success"}), 200
     return jsonify({"status": "fail"}), 500
 
+#받은 json console에 출력
+@app.route('/ai/receive-health', methods=['POST'])
+def receive_health():
+    try:
+        data = request.get_json(silent=True) or {}
+
+        elderly_id = data.get("elderlyId")
+        timestamp = data.get("timestamp")
+
+        heart_rate = data.get("heartRate")
+        steps = data.get("steps")
+        distance = data.get("distance")
+
+        sleep_stage = data.get("sleepStage")
+        oxygen_saturation = data.get("oxygenSaturation")
+        respiratory_rate = data.get("respiratoryRate")
+
+        print("\n[HEALTH DATA RECEIVED]")
+        print(f"elderlyId        = {elderly_id}")
+        print(f"timestamp        = {timestamp}")
+        print(f"heartRate        = {heart_rate}")
+        print(f"steps            = {steps}")
+        print(f"distance         = {distance}")
+        print(f"sleepStage       = {sleep_stage}")
+        print(f"oxygenSaturation = {oxygen_saturation}")
+        print(f"respiratoryRate  = {respiratory_rate}")
+        print("----------------------\n")
+
+        return jsonify({
+            "status": "received",
+            "elderlyId": elderly_id,
+            "receivedData": {
+                "timestamp": timestamp,
+                "heartRate": heart_rate,
+                "steps": steps,
+                "distance": distance,
+                "sleepStage": sleep_stage,
+                "oxygenSaturation": oxygen_saturation,
+                "respiratoryRate": respiratory_rate
+            }
+        }), 200
+
+    except Exception as e:
+        print(f"[HEALTH RECEIVE ERROR] {e}")
+        return jsonify({"error": str(e)}), 500
+
 # ── Flask 라우트 — 건강 예측 ──────────────────────────────────────
 @app.route('/ai/predict', methods=['POST'])
 def predict():
@@ -493,10 +539,12 @@ def main():
     print(f"백엔드: {config.BACKEND_BASE_URL}  |  포트: {config.STREAM_PORT}")
     print(f"화장실 알림 기준: {config.BATHROOM_ALERT_SECONDS}초\n")
 
+
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         print("카메라를 열 수 없습니다.")
         return
+
     for _ in range(5):
         cap.read()
     ret, first_frame = cap.read()
