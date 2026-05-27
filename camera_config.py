@@ -17,7 +17,7 @@ FALL_CONFIRM_FRAMES = 3
 FALL_RESET_FRAMES = 5
 
 # 백엔드
-BACKEND_BASE_URL = os.getenv("BACKEND_URL", "http://192.168.0.87:8080")
+BACKEND_BASE_URL = os.getenv("BACKEND_URL", "http://192.168.219.167:8080")
 ALERT_URL = f"{BACKEND_BASE_URL}/api/alert/emergency"
 ZONE_URL = f"{BACKEND_BASE_URL}/api/camera/zone"
 
