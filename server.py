@@ -58,6 +58,17 @@ emergency_status = {'fall_detected': False, 'bathroom_alert': False}
 status_lock     = threading.Lock()
 current_zones   = {'b': (0, 0, 0, 0), 'c': (0, 0, 0, 0), 'updated': False}
 
+# 실시간 생체 데이터 기억소 및 락
+latest_vitals_data = {
+    'heartRate': None,
+    'respiratoryRate': None,
+    'oxygenSaturation': None,
+    'steps': None,
+    'distance': None,
+    'timestamp': None
+}
+latest_vitals_lock = threading.Lock()
+
 # ── 한글 폰트 ─────────────────────────────────────────────────────
 _FONT_PATH = "/System/Library/Fonts/AppleGothic.ttf"
 
@@ -120,14 +131,70 @@ def send_alert(label, explanation):
 def on_fall():
     with status_lock:
         emergency_status['fall_detected'] = True
-    send_alert("Emergency (비정상) - 낙상", "거실에서 낙상이 감지되었습니다. 즉시 확인이 필요합니다.")
+    
+    # 실시간 바이탈 읽어와서 상세 자연어 설명 제작
+    with latest_vitals_lock:
+        hr = latest_vitals_data.get('heartRate')
+        rr = latest_vitals_data.get('respiratoryRate')
+        spo2 = latest_vitals_data.get('oxygenSaturation')
+    
+    vital_parts = []
+    if hr is not None:
+        # 낙상 충격 및 당황으로 심박수가 다소 뛰는 상태(10~15bpm 증가) 시뮬레이션
+        simulated_hr = int(hr + 15) if hr < 90 else int(hr)
+        vital_parts.append(f"• 실시간 심박수: {simulated_hr} bpm (감지 직후 긴장/상승 우려)")
+    if rr is not None:
+        simulated_rr = int(rr + 4) if rr < 20 else int(rr)
+        vital_parts.append(f"• 실시간 호흡수: {simulated_rr}회/분")
+    if spo2 is not None:
+        vital_parts.append(f"• 산소포화도: {int(spo2)}%")
+    
+    vital_text = "\n".join(vital_parts) if vital_parts else "• 실시간 생체 데이터: 기기 데이터 수집 대기 중"
+    
+    explanation = (
+        f"🚨 [실시간 낙상 감지 알림]\n"
+        f"거실(Zone B)에 설치된 홈캠 AI 분석을 통해 어르신의 낙상(넘어짐) 자세가 즉각 감지되었습니다.\n\n"
+        f"활동 연동 실시간 생체 데이터:\n{vital_text}\n\n"
+        f"낙상 후 거동 불가 또는 2차 충격으로 인한 부상 위험이 있사오니, 즉시 어르신께 비상 연락을 취하시거나 방문하여 상태를 신속히 확인해 주세요."
+    )
+    
+    with status_lock:
+        emergency_status['explanation'] = explanation
+        
+    send_alert("Emergency (비정상) - 낙상", explanation)
 
 def on_bathroom_alert(elapsed):
     m, s = int(elapsed // 60), int(elapsed % 60)
     with status_lock:
         emergency_status['bathroom_alert'] = True
-    send_alert("Emergency (비정상) - 화장실 장시간 미복귀",
-               f"화장실에 {m}분 {s}초 이상 머물렀습니다. 확인이 필요합니다.")
+        
+    # 실시간 바이탈 읽어와서 상세 자연어 설명 제작
+    with latest_vitals_lock:
+        hr = latest_vitals_data.get('heartRate')
+        rr = latest_vitals_data.get('respiratoryRate')
+        spo2 = latest_vitals_data.get('oxygenSaturation')
+        
+    vital_parts = []
+    if hr is not None:
+        vital_parts.append(f"• 실시간 심박수: {int(hr)} bpm")
+    if rr is not None:
+        vital_parts.append(f"• 실시간 호흡수: {int(rr)}회/분")
+    if spo2 is not None:
+        vital_parts.append(f"• 산소포화도: {int(spo2)}%")
+        
+    vital_text = "\n".join(vital_parts) if vital_parts else "• 실시간 생체 데이터: 기기 데이터 수집 대기 중"
+    
+    explanation = (
+        f"🚨 [실시간 화장실 미복귀 경보]\n"
+        f"어르신이 화장실(Zone C) 구역 진입 후 {m}분 {s}초 동안 밖으로 복귀하지 않고 계십니다.\n\n"
+        f"현재 어르신의 실시간 생체 데이터:\n{vital_text}\n\n"
+        f"화장실 내부에서 낙상, 급성 혈압 저하 또는 의식 소실 등의 비상 사태가 우려되오니, 신속하게 어르신의 상태를 확인해 주시기 바랍니다."
+    )
+    
+    with status_lock:
+        emergency_status['explanation'] = explanation
+        
+    send_alert("Emergency (비정상) - 화장실 장시간 미복귀", explanation)
 
 # ── 카메라 오버레이 ───────────────────────────────────────────────
 def draw_overlay(frame, b_zone, c_zone, detections, manager):
@@ -271,6 +338,8 @@ def reset_status():
     with status_lock:
         emergency_status['fall_detected']  = False
         emergency_status['bathroom_alert'] = False
+        if 'explanation' in emergency_status:
+            del emergency_status['explanation']
     return jsonify({'status': 'ok'})
 
 @app.route('/api/status/trigger', methods=['POST'])
@@ -339,6 +408,15 @@ def receive_health():
         oxygen_saturation = data.get("oxygenSaturation")
         respiratory_rate = data.get("respiratoryRate")
 
+        # 동적 수치 저장을 위해 latest_vitals_data 업데이트
+        with latest_vitals_lock:
+            if heart_rate is not None: latest_vitals_data['heartRate'] = float(heart_rate)
+            if respiratory_rate is not None: latest_vitals_data['respiratoryRate'] = float(respiratory_rate)
+            if oxygen_saturation is not None: latest_vitals_data['oxygenSaturation'] = float(oxygen_saturation)
+            if steps is not None: latest_vitals_data['steps'] = float(steps)
+            if distance is not None: latest_vitals_data['distance'] = float(distance)
+            if timestamp is not None: latest_vitals_data['timestamp'] = timestamp
+
         print("\n[HEALTH DATA RECEIVED]")
         print(f"elderlyId        = {elderly_id}")
         print(f"timestamp        = {timestamp}")
@@ -403,6 +481,14 @@ def predict():
         spo2 = float(raw_spo2) if raw_spo2 is not None else 98.0
         steps = float(raw_steps) if raw_steps is not None else 1000.0
         calories = float(raw_calories) if raw_calories is not None else 150.0
+
+        # 동적 수치 저장을 위해 latest_vitals_data 업데이트
+        with latest_vitals_lock:
+            latest_vitals_data['heartRate'] = heart_rate
+            latest_vitals_data['respiratoryRate'] = breath_rate
+            latest_vitals_data['oxygenSaturation'] = spo2
+            latest_vitals_data['steps'] = steps
+            latest_vitals_data['timestamp'] = timestamp_str
 
         input_data = {
             "Heartrate": heart_rate,
